@@ -1,16 +1,37 @@
-import csv,io
+import csv,io,hmac
 import streamlit as st
 from manager import db,ROOT
 from transfer import export_text,export_csv,search_links
 st.set_page_config(page_title='Music Discovery',layout='wide')
 st.title('Music Discovery · Playlist Manager')
 st.caption('개인 감상 및 선곡 검수')
-post=st.text_input('포스트 번호','024').strip()
+catalog={'008':'Ray Conniff','009':'Carpenters','010':'Kacey Musgraves','012':'Harry Belafonte','019':'Led Zeppelin','020':'Abbey Road','021':'Eva Cassidy','023':'Cécile McLorin Salvant','024':'ECM'}
+post=st.selectbox('포스트 선택',list(catalog),index=8,format_func=lambda p:f'#{p} · {catalog[p]}')
+try:
+    password=st.secrets.get('ADMIN_PASSWORD','')
+except Exception:
+    password=''
+if password:
+    entered=st.sidebar.text_input('관리자 비밀번호',type='password')
+    admin=hmac.compare_digest(entered.encode(),str(password).encode())
+else:
+    admin=False
+st.sidebar.caption('관리자 모드' if admin else '읽기 전용 모드')
+if not admin:
+    path=ROOT/'ecm.csv' if post=='024' else ROOT/'data'/f'{post}.csv'
+    with path.open(encoding='utf-8-sig',newline='') as f:
+        candidates=[(r['artist'],r['title']) for r in csv.DictReader(f)]
+    st.metric('선곡 후보',len(candidates))
+    for i,(a,t) in enumerate(candidates,1):
+        st.markdown(f'**{i}. {a} — {t}**')
+        st.markdown(' · '.join(f'[{p}]({u})' for p,u in search_links(a,t).items()))
+    st.stop()
+
 file=st.file_uploader('artist,title CSV',type='csv')
 if st.button('선곡 가져오기',disabled=not post):
     try:
-        if not file and post!='024': raise ValueError('CSV 파일을 선택하세요')
-        source=io.StringIO(file.getvalue().decode('utf-8-sig')) if file else open(ROOT/'ecm.csv',encoding='utf-8-sig')
+        path=ROOT/'ecm.csv' if post=='024' else ROOT/'data'/f'{post}.csv'
+        source=io.StringIO(file.getvalue().decode('utf-8-sig')) if file else open(path,encoding='utf-8-sig')
         with source: rows=[(post,r['artist'].strip(),r['title'].strip()) for r in csv.DictReader(source)]
         if not rows or any(not a or not t for _,a,t in rows): raise ValueError('빈 곡명 또는 아티스트')
         with db() as c: c.executemany('INSERT OR IGNORE INTO tracks(post,artist,title) VALUES(?,?,?)',rows)
